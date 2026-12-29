@@ -21,6 +21,8 @@ namespace ThreadGlance
         readonly Dictionary<string, Tail> cache = new Dictionary<string, Tail>(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string> labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> labelIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> taskIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<string> recentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long labelSize = -1, labelStamp;
         readonly Func<DateTime> now;
 
@@ -73,30 +75,52 @@ namespace ThreadGlance
 
         public List<Entry> Read()
         {
-            List<Record> records = ReadDatabase();
-            LoadLabels(new HashSet<string>(records.Select(r => r.Id).Where(ValidId), StringComparer.OrdinalIgnoreCase));
-            var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<Record> records = ReadRecords(false);
             var items = new List<Entry>();
             DateTime clock = now();
             foreach (Record record in records)
             {
-                if (!ValidId(record.Id) || !active.Add(record.Id)) continue;
-                string name;
-                if (!labels.TryGetValue(record.Id, out name)) name = record.Title;
-                if (String.IsNullOrWhiteSpace(name)) name = "未命名对话";
                 var observation = ReadTail(record);
-                DateTime stamp = observation.LastUtc;
-                if (stamp == DateTime.MinValue && record.Milliseconds > 0 && record.Milliseconds < 253402300799999L)
-                    stamp = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(record.Milliseconds);
-                items.Add(new Entry {
-                    Id = record.Id, Title = name.Trim().Replace('\r', ' ').Replace('\n', ' '),
-                    Project = ProjectName(record.Cwd), State = observation.State(clock),
-                    UpdatedUtc = DateTime.SpecifyKind(stamp, DateTimeKind.Utc)
-                });
+                items.Add(Describe(record, observation.State(clock), observation.LastUtc));
             }
-            foreach (string id in cache.Keys.Where(k => !active.Contains(k)).ToArray()) cache.Remove(id);
+            foreach (string id in cache.Keys.Where(k => !taskIds.Contains(k)).ToArray()) cache.Remove(id);
             return items.OrderBy(item => Priority(item.State)).ThenByDescending(item => item.UpdatedUtc)
                 .ThenBy(item => item.Id, StringComparer.Ordinal).Take(24).ToList();
+        }
+
+        // A chat can be active in the task pane without being the most recent
+        // conversation. Keep SQLite's chat order and never open its rollout here.
+        public List<Entry> ReadRecent()
+        {
+            return ReadRecords(true).Select(r => Describe(r, "unknown", DateTime.MinValue)).ToList();
+        }
+
+        List<Record> ReadRecords(bool recent)
+        {
+            List<Record> records = ReadDatabase(recent);
+            HashSet<string> ids = recent ? recentIds : taskIds;
+            ids.Clear();
+            records.RemoveAll(r => !ValidId(r.Id) || !ids.Add(r.Id));
+            // The two result sets have different limits and may not overlap.
+            // Keep their bounded union so alternating calls share one index.
+            var wanted = new HashSet<string>(taskIds, StringComparer.OrdinalIgnoreCase);
+            wanted.UnionWith(recentIds);
+            LoadLabels(wanted);
+            return records;
+        }
+
+        Entry Describe(Record record, string state, DateTime stamp)
+        {
+            string name;
+            if (!labels.TryGetValue(record.Id, out name)) name = record.Title;
+            if (String.IsNullOrWhiteSpace(name)) name = "未命名对话";
+            if (stamp == DateTime.MinValue && record.Milliseconds > 0 && record.Milliseconds < 253402300799999L)
+                stamp = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(record.Milliseconds);
+            return new Entry {
+                Id = record.Id, Title = name.Trim().Replace('\r', ' ').Replace('\n', ' '),
+                Project = ProjectName(record.Cwd), State = state,
+                UpdatedUtc = DateTime.SpecifyKind(stamp, DateTimeKind.Utc)
+            };
         }
 
         static int Priority(string state)
@@ -387,7 +411,7 @@ namespace ThreadGlance
             }
         }
 
-        List<Record> ReadDatabase()
+        List<Record> ReadDatabase(bool recent)
         {
             if (!File.Exists(database)) throw new IOException("未找到 Codex 本地任务数据库。");
             if (!PlainPath(Path.GetDirectoryName(database), database)) throw new IOException("请使用本地 Codex 数据库。");
@@ -403,18 +427,33 @@ namespace ThreadGlance
                 Sql.Query(db, "PRAGMA table_info(thread_spawn_edges)", s => { if (Sql.Text(s, 1) == "child_thread_id") edges = true; });
                 string title = fields.Contains("name") ? "coalesce(nullif(name,''),title)" : "title";
                 string stamp = fields.Contains("updated_at") ? "updated_at*1000" : "0";
-                if (fields.Contains("updated_at_ms")) stamp = "coalesce(updated_at_ms," + stamp + ")";
-                string recent = fields.Contains("recency_at_ms") ? "max(coalesce(recency_at_ms,0)," + stamp + ")" : stamp;
-                string query = "SELECT id,cwd,substr(" + title + ",1,512),rollout_path," + stamp +
+                if (fields.Contains("updated_at_ms"))
+                    stamp = recent ? "coalesce(nullif(updated_at_ms,0)," + stamp + ")" : "coalesce(updated_at_ms," + stamp + ")";
+                string sort = stamp;
+                if (fields.Contains("recency_at_ms"))
+                {
+                    if (recent) stamp = sort = "coalesce(nullif(recency_at_ms,0)," + stamp + ")";
+                    else sort = "max(coalesce(recency_at_ms,0)," + stamp + ")";
+                }
+                string rollout = recent ? "NULL" : "rollout_path";
+                string query = "SELECT id,cwd,substr(" + title + ",1,512)," + rollout + "," + stamp +
                     " FROM threads AS t WHERE archived=0 AND length(id)=36";
                 if (fields.Contains("source"))
-                    query += " AND lower(source) IN ('cli','vscode','desktop','codex','appserver','app_server','app-server','codex_app')";
+                    query += " AND lower(source) IN ('cli','vscode','desktop','codex','appserver','app_server','app-server','codex_app',"
+                        + "'{\"custom\":\"atlas\"}','{\"custom\":\"chatgpt\"}')";
                 if (fields.Contains("thread_source"))
-                    query += " AND lower(coalesce(thread_source,'')) NOT IN ('agent','subagent','automation','background')";
+                    query += " AND lower(coalesce(thread_source,'')) NOT IN ('agent','subagent','automation','background','guardian_review','system','system_task')";
                 foreach (string col in new[] { "agent_role", "agent_path", "agent_nickname", "attached_thread_parent_id" })
                     if (fields.Contains(col)) query += " AND coalesce(" + col + ",'')=''";
                 if (edges) query += " AND NOT EXISTS(SELECT 1 FROM thread_spawn_edges e WHERE e.child_thread_id=t.id)";
-                query += " ORDER BY " + recent + " DESC, id LIMIT 64";
+                if (recent)
+                {
+                    // Reject malformed keys before applying the 200-chat cap.
+                    query += " AND substr(id,9,1)='-' AND substr(id,14,1)='-' AND substr(id,19,1)='-' AND substr(id,24,1)='-'"
+                        + " AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9A-Fa-f]*'"
+                        + " AND id<>'00000000-0000-0000-0000-000000000000'";
+                }
+                query += " ORDER BY " + sort + (recent ? " DESC, id DESC LIMIT 200" : " DESC, id LIMIT 64");
                 var output = new List<Record>();
                 Sql.Query(db, query, s => output.Add(new Record { Id = Sql.Text(s, 0), Cwd = Sql.Text(s, 1),
                     Title = Sql.Text(s, 2), Path = Sql.Text(s, 3), Milliseconds = Sql.sqlite3_column_int64(s, 4) }));

@@ -55,6 +55,9 @@ namespace ThreadGlance
             var loaded = Prefs.Load(file);
             Check(!loaded.Pinned && loaded.Folded && loaded.Dark && loaded.ActiveOnly
                 && loaded.Left == p.Left && loaded.Top == p.Top, "Restore preferences");
+            Check(loaded.Docked && !loaded.Hidden, "Existing settings open a docked companion");
+            p.Hidden = true; p.Docked = false;
+            Check(p.Save(file) && Prefs.Load(file).Hidden && !Prefs.Load(file).Docked, "Companion placement");
             Check(new Prefs().Save(file) && Defaults(Prefs.Load(file)), "Replace existing settings");
             File.WriteAllText(file, "Pinned=?\r\nFolded=True\r\nDark=oops\nLeft=Infinity\nTop=1e99\nignored=abc", Encoding.UTF8);
             var partial = Prefs.Load(file);

@@ -15,11 +15,11 @@ using System.Windows.Shapes;
 using Screen = System.Windows.Forms.Screen;
 
 [assembly: System.Reflection.AssemblyTitle("ThreadGlance")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 
 namespace ThreadGlance
 {
-    public sealed class Glance : Window
+    public sealed partial class Glance : Window
     {
         readonly bool demo;
         readonly Prefs prefs;
@@ -118,8 +118,8 @@ namespace ThreadGlance
             paper = prefs.Dark ? "#1C2028" : "#FFFFFF";
             ink = prefs.Dark ? "#F4F6FA" : "#1D2635";
             muted = prefs.Dark ? "#B0BAC9" : "#596678";
-            accent = prefs.Dark ? "#65E3C1" : "#047860";
-            soft = prefs.Dark ? "#163B36" : "#E2F7F0";
+            accent = isChat ? (prefs.Dark ? "#A0B8FF" : "#3459AD") : (prefs.Dark ? "#65E3C1" : "#047860");
+            soft = isChat ? (prefs.Dark ? "#253658" : "#E9EFFF") : (prefs.Dark ? "#163B36" : "#E2F7F0");
             line = prefs.Dark ? "#343B48" : "#E5EAF0";
             hover = prefs.Dark ? "#313A46" : "#EEF3F7";
             shell.Background = ColorOf(paper);
@@ -134,28 +134,50 @@ namespace ThreadGlance
                 if (e.ClickCount == 2) { ToggleFold(); return; }
                 moving = true;
                 try { DragMove(); } catch (InvalidOperationException) {}
-                finally { moving = false; Clamp(); Save(); }
+                finally {
+                    moving = false;
+                    if (isChat) prefs.Docked = false;
+                    Clamp(); Save(); PositionCompanion();
+                }
             };
             var logo = new Border { CornerRadius = new CornerRadius(7), Width = 24, Height = 24,
                 Background = ColorOf(prefs.Dark ? "#A3EFD5" : "#123E36"), Margin = new Thickness(0, 0, 8, 0),
                 Child = Symbol("M2 13 H7 L10 5 L14 19 L17 11 H22",prefs.Dark ? "#133C35" : "#AFF8CD",18) };
-            var brand = Label("Codex",ink,15,true);
+            if (isChat)
+            {
+                logo.Background = ColorOf(prefs.Dark ? "#B7CAFF" : "#304F9A");
+                logo.Child = Symbol(Bubble, prefs.Dark ? "#213451" : "#FFFFFF", 16);
+            }
+            var brand = Label(isChat ? "最近聊天" : "Codex",ink,isChat ? 14 : 15,true);
             brand.FontFamily = new FontFamily("Segoe UI");
-            count.Margin = new Thickness(9, 1, 0, 0);
+            count.Margin = new Thickness(6, 1, 0, 0);
             count.FontSize = 12;
             count.VerticalAlignment = VerticalAlignment.Center;
             handle.Children.Add(Inline(logo,brand,count));
+            handle.ClipToBounds = true;
             Place(header,handle,0);
-            pin = ActionButton("Pin","置顶",null,72,delegate{
+            pin = ActionButton("Pin","置顶",null,68,delegate{
                 Topmost = !Topmost;
                 prefs.Pinned = Topmost;
                 UpdateButtons();
                 Save();
             });
             fold = ActionButton("Fold","收起",null,28,ToggleFold);
-            var menu = ActionButton("Options","显示选项",Symbol(Dots,muted,17),26,Menu);
-            var close = ActionButton("Close","退出浮窗",Symbol(ExitIcon,muted,16),26,Close);
-            Place(header,Inline(pin, fold, menu, close),1);
+            var close = ActionButton("Close", isChat ? "隐藏最近聊天" : "退出浮窗", Symbol(ExitIcon,muted,16),24,
+                delegate { if (isChat) primary.ToggleChats(); else Close(); });
+            if (isChat)
+            {
+                searchButton = ActionButton("Search","搜索聊天",Symbol(Magnify,muted,17),27, ToggleSearch);
+                Place(header,Inline(searchButton,pin,fold,close),1);
+                ResetSearchStyle();
+            }
+            else
+            {
+                var menu = ActionButton("Options","显示选项",Symbol(Dots,muted,17),24,Menu);
+                chatButton = ActionButton("Chats","打开最近聊天",Symbol(Bubble,muted,17),27,ToggleChats);
+                Place(header,Inline(chatButton, pin, fold, menu, close),1);
+                MarkChatButton();
+            }
             warning.Foreground = ColorOf(prefs.Dark ? "#FFC69F" : "#9D4316");
             UpdateButtons();
             viewKey = null;
@@ -175,11 +197,18 @@ namespace ThreadGlance
             fold.ToolTip = prefs.Folded ? "展开任务" : "收起任务";
             AutomationProperties.SetName(fold,(string)fold.ToolTip);
             viewer.Visibility = prefs.Folded ? Visibility.Collapsed : Visibility.Visible;
+            if (isChat)
+            {
+                AutomationProperties.SetName(fold,prefs.Folded ? "展开聊天" : "收起聊天");
+                fold.ToolTip = AutomationProperties.GetName(fold);
+                searchHost.Visibility = searching && !prefs.Folded ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         void ToggleFold()
         {
             prefs.Folded = !prefs.Folded;
+            if (prefs.Folded) { warning.Visibility = Visibility.Collapsed; Keyboard.ClearFocus(); }
             UpdateButtons();
             Save();
             Dispatcher.BeginInvoke(new Action(Clamp),DispatcherPriority.Loaded);
@@ -192,10 +221,24 @@ namespace ThreadGlance
             active.Click += delegate { prefs.ActiveOnly = active.IsChecked; Render(); Save(); };
             m.Items.Add(active);
             var dark = new MenuItem { Header = "深色外观", IsCheckable = true, IsChecked = prefs.Dark };
-            dark.Click += delegate { prefs.Dark = dark.IsChecked; DrawHeader(); Save(); };
+            dark.Click += delegate {
+                prefs.Dark = dark.IsChecked; DrawHeader(); Save();
+                companion.prefs.Dark = prefs.Dark; companion.DrawHeader(); companion.Save();
+            };
             m.Items.Add(dark);
+            var docking = new MenuItem { Header = "聊天窗跟随项目窗", IsCheckable = true, IsChecked = companion.prefs.Docked };
+            docking.Click += delegate {
+                companion.prefs.Docked = docking.IsChecked;
+                if (docking.IsChecked && !companion.IsVisible) ToggleChats();
+                PositionCompanion(); companion.Save();
+            };
+            m.Items.Add(docking);
             var reset = new MenuItem { Header = "移到主屏右上角" };
-            reset.Click += delegate { ResetPosition(); Save(); };
+            reset.Click += delegate {
+                ResetPosition(); companion.prefs.Docked = true;
+                if (!companion.IsVisible) ToggleChats();
+                PositionCompanion(); Save(); companion.Save();
+            };
             m.Items.Add(reset);
             m.PlacementTarget = header;
             m.IsOpen = true;
@@ -279,6 +322,7 @@ namespace ThreadGlance
 
         void Render()
         {
+            if (isChat) { RenderChats(); return; }
             int live = rows.Count(x => x.State == "running");
             int waiting = rows.Count(x => x.State == "waiting");
             count.Text = stale ? "同步暂停" : demo ? "演示" : waiting > 0 ? waiting + " 待处理" :
@@ -308,21 +352,29 @@ namespace ThreadGlance
         {
             if (reading || closing || demo) return;
             reading = true;
+            bool needLocal = companion != null && companion.IsVisible && companion.sidebarRows == null;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<Entry> fresh = null;
+                List<Entry> fresh = null, recent = null;
                 try
                 {
                     if (monitor == null) monitor = new CodexMonitor();
                     fresh = monitor.Read();
                 }
-                catch (Exception) { /* No local titles, filesystem paths or errors are logged. */ }
+                catch (Exception) { /* Never log personal data. The other panel can still refresh. */ }
+                if (needLocal && monitor != null)
+                {
+                    try { recent = monitor.ReadRecent(); }
+                    catch (Exception) { /* The chat panel will retry independently. */ }
+                }
                 if (!Dispatcher.HasShutdownStarted)
                     Dispatcher.BeginInvoke(new Action(delegate {
                         reading = false;
                         if (closing) return;
                         stale = fresh == null;
                         if (fresh != null) rows = fresh;
+                        if (needLocal && companion != null && companion.sidebarRows == null)
+                            companion.UseLocal(recent);
                         Render();
                     }));
             });
@@ -332,7 +384,7 @@ namespace ThreadGlance
         {
             if (demo || !IsLoaded) return;
             prefs.Left = Left; prefs.Top = Top;
-            if (!prefs.Save(Prefs.SettingsFile) && !closing) Notice("窗口偏好暂时无法写入。");
+            if (!prefs.Save(settingsPath) && !closing) Notice("窗口偏好暂时无法写入。");
         }
 
         void Notice(string message)
@@ -363,12 +415,20 @@ namespace ThreadGlance
             Top = Math.Max(a.Y, Math.Min(Top,b.Y - ActualHeight));
         }
 
-        Glance(bool demoMode)
+        Glance(bool demoMode, Glance parent = null)
         {
+            primary = parent;
+            isChat = parent != null;
             demo = demoMode;
-            prefs = demo ? new Prefs() : Prefs.Load(Prefs.SettingsFile);
+            settingsPath = isChat ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Prefs.SettingsFile),"chats.txt") : Prefs.SettingsFile;
+            prefs = demo ? new Prefs() : Prefs.Load(settingsPath);
+            if (isChat)
+            {
+                prefs.Dark = parent.prefs.Dark;
+                if (!demo && !System.IO.File.Exists(settingsPath)) prefs.Pinned = parent.prefs.Pinned;
+            }
 
-            Title = demo ? "ThreadGlance Demo" : "ThreadGlance";
+            Title = (isChat ? "ThreadGlance Chats" : "ThreadGlance") + (demo ? " Demo" : "");
             Width = 366;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -376,7 +436,7 @@ namespace ThreadGlance
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Background = Brushes.Transparent;
-            ShowInTaskbar = true;
+            ShowInTaskbar = !isChat;
             ShowActivated = false;
             FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI, Microsoft YaHei");
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -394,8 +454,9 @@ namespace ThreadGlance
             header.ColumnDefinitions.Add(new ColumnDefinition());
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Height = 49;
-            header.Margin = new Thickness(14,0,9,0);
+            header.Margin = new Thickness(12,0,7,0);
             host.Children.Add(header);
+            if (isChat) InitSearch();
             viewer.Content = list;
             // Use a thin thumb so the native scrollbar doesn't crowd the task labels.
             var trackStyle = (Style)XamlReader.Parse(
@@ -420,7 +481,8 @@ namespace ThreadGlance
             warning.TextWrapping = TextWrapping.Wrap;
             warning.Visibility = Visibility.Collapsed;
             host.Children.Add(warning);
-            if (demo)
+            if (isChat && demo) InitMockChats();
+            if (!isChat && demo)
             {
                 rows.Add(new Entry { Id="1", Project="日程拼合",Title="检查跨天行程里的时间冲突",State="running" });
                 rows.Add(new Entry { Id="2", Project="个人网站",Title="替换首页封面，调整手机排版",State="running" });
@@ -432,14 +494,36 @@ namespace ThreadGlance
             transient.Tick += delegate { transient.Stop(); warning.Visibility = Visibility.Collapsed; };
             poll.Interval = TimeSpan.FromSeconds(2);
             poll.Tick += delegate { Poll(); };
-            Loaded += delegate { Clamp(); if (!demo) { Poll(); poll.Start(); } };
-            Closing += delegate { closing = true; poll.Stop(); transient.Stop(); Save(); };
+            Loaded += delegate {
+                Clamp();
+                if (isChat) return;
+                companion = new Glance(demo,this);
+                if (!companion.prefs.Hidden) ShowChats();
+                MarkChatButton();
+                if (!demo) { Poll(); poll.Start(); }
+            };
+            if (!isChat) LocationChanged += delegate { PositionCompanion(); };
+            SizeChanged += delegate { PositionCompanion(); };
+            Closing += (s,e) => {
+                if (isChat && !primary.closing)
+                {
+                    e.Cancel = true;
+                    Dispatcher.BeginInvoke(new Action(delegate { if (!primary.closing && IsVisible) primary.ToggleChats(); }));
+                    return;
+                }
+                closing = true; poll.Stop(); transient.Stop();
+                if (feed != null) feed.Dispose();
+                if (companion != null) companion.Close();
+                Save();
+            };
         }
 
         void Reveal()
         {
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Show(); Activate(); Clamp();
+            Show(); Activate(); Clamp(); PositionCompanion();
+            if (companion != null && !companion.IsVisible) ToggleChats();
+            else if (companion != null && !companion.Topmost) companion.Activate();
         }
 
         [STAThread]
@@ -451,7 +535,7 @@ namespace ThreadGlance
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, channel, out owner))
             {
                 if (!owner) { signal.Set(); return; }
-                var application = new Application();
+                var application = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                 var window = new Glance(demo);
                 var listener = ThreadPool.RegisterWaitForSingleObject(signal, delegate {
                     if (!window.Dispatcher.HasShutdownStarted)

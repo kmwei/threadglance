@@ -51,6 +51,7 @@ namespace ThreadGlance
     {
         public bool Pinned = true, Folded = false, Dark = false, ActiveOnly = false;
         public double Left = double.NaN, Top = double.NaN;
+        public bool Hidden = false, Docked = true;
         public static string SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ThreadGlance", "appearance.txt");
@@ -104,6 +105,8 @@ namespace ThreadGlance
                             case "Folded": p.Folded = flag; break;
                             case "Dark": p.Dark = flag; break;
                             case "ActiveOnly": p.ActiveOnly = flag; break;
+                            case "Hidden": p.Hidden = flag; break;
+                            case "Docked": p.Docked = flag; break;
                         }
                     }
                     else if (Double.TryParse(value, NumberStyles.Float, Invariant, out coordinate)
@@ -136,6 +139,8 @@ namespace ThreadGlance
                 text.AppendLine("Folded=" + Folded);
                 text.AppendLine("Dark=" + Dark);
                 text.AppendLine("ActiveOnly=" + ActiveOnly);
+                if (Hidden) text.AppendLine("Hidden=True");
+                if (!Docked) text.AppendLine("Docked=False");
                 if (ValidCoordinate(Left)) text.AppendLine("Left=" + Left.ToString("R", Invariant));
                 if (ValidCoordinate(Top)) text.AppendLine("Top=" + Top.ToString("R", Invariant));
 

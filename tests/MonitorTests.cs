@@ -30,6 +30,9 @@ internal static class MonitorTests
             MembershipAndState();
             Updates();
             LimitsAndFailures();
+            RecentConversations();
+            RecentLimitAndSharedIndex();
+            RecentLegacyDatabase();
             Console.WriteLine("PASS: " + checks + " synthetic monitor assertions");
             return 0;
         }
@@ -195,5 +198,112 @@ internal static class MonitorTests
         try { new CodexMonitor(Root, Root, () => Clock).Read(); }
         catch (IOException) { failed = true; }
         Check(failed && !File.Exists(Path.Combine(Root, "state_5.sqlite")), "missing database never created");
+    }
+
+    static void ChangeFixture(Action<IntPtr> write)
+    {
+        IntPtr db;
+        if (Sql.sqlite3_open_v2(Sql.Bytes(Database), out db, 2, IntPtr.Zero) != 0)
+            throw new Exception("Unable to reopen synthetic fixture");
+        try
+        {
+            Execute(db, "BEGIN");
+            write(db);
+            Execute(db, "COMMIT");
+        }
+        finally { Sql.sqlite3_close(db); }
+    }
+
+    static object PrivateField(CodexMonitor monitor, string name)
+    {
+        return typeof(CodexMonitor).GetField(name,
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(monitor);
+    }
+
+    static long Epoch
+    {
+        get { return (long)(Clock - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
+    }
+
+    static void RecentConversations()
+    {
+        ChangeFixture(db => {
+            Add(db, 71, "{\"custom\":\"atlas\"}", "chatgpt_handoff", Log(3));
+            Add(db, 72, "{\"custom\":\"chatgpt\"}", "user", Log(4));
+            Add(db, 73, "vscode", "voice_chat", Log(5));
+            Add(db, 74, "vscode", "guardian_review", Log(1));
+            Add(db, 75, "cli", "system", Log(1));
+            Add(db, 76, "{\"custom\":\"other\"}", "user", Log(1));
+            Execute(db, "UPDATE threads SET recency_at_ms=" + (Epoch - 100) + " WHERE id IN (" + Q(Id(71)) + "," + Q(Id(72)) + ")");
+            Execute(db, "UPDATE threads SET recency_at_ms=NULL, updated_at_ms=" + (Epoch - 105) + ", cwd='', name='db name' WHERE id=" + Q(Id(73)));
+            Execute(db, "UPDATE threads SET recency_at_ms=0, updated_at_ms=NULL, updated_at=" + (Epoch / 1000 - 1) + " WHERE id=" + Q(Id(2)));
+            Execute(db, "UPDATE threads SET updated_at_ms=" + Epoch + " WHERE id=" + Q(Id(1)));
+        });
+        File.WriteAllText(Index, Label(71, "交接") + Label(72, "新对话") + Label(72, "新名称"), Utf8);
+        byte[] original = File.ReadAllBytes(Database);
+        var monitor = Create();
+        var rows = monitor.ReadRecent();
+        Check(rows.Count == 15, "include handoff and voice, exclude internal work");
+        Check(rows[0].Id == Id(72) && rows[1].Id == Id(71), "stable descending chat ID tie breaker");
+        Check(rows[0].Title == "新名称" && rows[1].Title == "交接", "latest chat rename");
+        Check(rows[0].Project == "中文项目" && rows[2].Project == "本地", "project end and no folder fallback");
+        Check(rows[2].Id == Id(73) && rows[2].Title == "db name", "database display name fallback");
+        Check(rows[0].UpdatedUtc == Clock.AddMilliseconds(-100) && rows[0].UpdatedUtc.Kind == DateTimeKind.Utc, "chat timestamp is UTC");
+        Check(rows[2].UpdatedUtc == Clock.AddMilliseconds(-105), "missing recency uses update milliseconds");
+        Check(rows[3].Id == Id(2) && rows[3].UpdatedUtc == Clock.AddSeconds(-1), "missing milliseconds use legacy seconds");
+        Check(rows.Last().Id == Id(1), "new rollout or metadata cannot reorder chat recency");
+        Check(rows.All(r => r.State == "unknown"), "no status inferred by chat query");
+        Check(((System.Collections.IDictionary)PrivateField(monitor, "cache")).Count == 0, "chat query does not fill rollout cache");
+        Check(monitor.Read().Select(r => r.Id).OrderBy(s => s).SequenceEqual(rows.Select(r => r.Id).OrderBy(s => s)),
+            "shared user conversation filters");
+        rows[0].Title = "mutated";
+        Check(monitor.ReadRecent()[0].Title == "新名称", "caller cannot corrupt subsequent results");
+        Check(original.SequenceEqual(File.ReadAllBytes(Database)), "chat and task queries leave data unchanged");
+        ChangeFixture(db => Execute(db, "UPDATE threads SET archived=1 WHERE id=" + Q(Id(72))));
+        Check(monitor.ReadRecent()[0].Id == Id(71), "archive visible immediately on next read");
+    }
+
+    static void RecentLimitAndSharedIndex()
+    {
+        ChangeFixture(db => {
+            Execute(db, "UPDATE threads SET archived=1");
+            for (int n = 100; n <= 345; n++)
+            {
+                Add(db, n, "vscode", "user", "");
+                Execute(db, "UPDATE threads SET recency_at_ms=" + (Epoch - 10000 + n) +
+                    ", updated_at_ms=" + (Epoch - n) + " WHERE id=" + Q(Id(n)));
+            }
+            Add(db, 70, "vscode", "user", "");
+            Execute(db, "UPDATE threads SET recency_at_ms=" + Epoch + " WHERE id LIKE 'xxx%'");
+        });
+        File.WriteAllText(Index, Label(100, "task only") + Label(345, "recent only"), Utf8);
+        var monitor = Create();
+        var tasks = monitor.Read();
+        var chats = monitor.ReadRecent();
+        Check(tasks.Count == 24 && tasks[0].Title == "task only", "task limit and activity sorting unchanged");
+        Check(chats.Count == 200 && chats[0].Title == "recent only", "separate 200-chat cap");
+        Check(chats.Last().Id == Id(146), "invalid ID never consumes a recent slot");
+        Check(chats.Select(r => r.Id).SequenceEqual(Enumerable.Range(146, 200).Reverse().Select(Id)), "full chat order");
+        object labels = PrivateField(monitor, "labels");
+        monitor.Read();
+        Check(Object.ReferenceEquals(labels, PrivateField(monitor, "labels")), "task refresh reuses shared index");
+        monitor.ReadRecent();
+        Check(Object.ReferenceEquals(labels, PrivateField(monitor, "labels")), "chat refresh reuses shared index");
+        File.AppendAllText(Index, Label(345, "renamed after poll"), Utf8);
+        Check(monitor.Read()[0].Title == "task only", "title only in task set retained after reindex");
+        Check(monitor.ReadRecent()[0].Title == "renamed after poll", "chat-only rename visible after task refresh");
+    }
+
+    static void RecentLegacyDatabase()
+    {
+        ChangeFixture(db => {
+            Execute(db, "DROP TABLE threads");
+            Execute(db, "DROP TABLE thread_spawn_edges");
+            Execute(db, "CREATE TABLE threads(id TEXT, cwd TEXT, title TEXT, archived INT, updated_at INT)");
+            Execute(db, "INSERT INTO threads VALUES(" + Q(Id(900)) + ",NULL,'',0," + Epoch / 1000 + ")");
+        });
+        var chats = Create().ReadRecent();
+        Check(chats.Count == 1 && chats[0].UpdatedUtc == Clock, "legacy seconds without rollout or recency columns");
+        Check(chats[0].Title == "未命名对话" && chats[0].Project == "本地", "safe missing title and project");
     }
 }

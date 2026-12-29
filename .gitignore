@@ -1,0 +1,8 @@
+/.runs/
+/dist/
+*.user
+*.log
+*.zip
+*.pdb
+*.exe
+__pycache__/

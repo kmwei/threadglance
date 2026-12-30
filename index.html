@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ThreadGlance · Codex chat switcher and task monitor for Windows</title>
+<meta name="description" content="Search recent Codex chats and see running tasks in two compact Windows panels. Free, MIT licensed, Chinese UI. 单击就能回到对应聊天。">
+<meta name="referrer" content="no-referrer"><link rel="canonical" href="https://kmwei.github.io/threadglance/">
+<meta property="og:title" content="ThreadGlance · Your Codex chats and tasks at a glance">
+<meta property="og:image" content="https://kmwei.github.io/threadglance/chats-light.png">
+<meta property="og:url" content="https://kmwei.github.io/threadglance/">
+<meta property="og:description" content="A tiny, local Windows switcher for Codex users. Open any displayed thread in a single click.">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f8f6;color:#123b34;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+header,main,footer{width:min(1120px,90%);margin:auto}header,footer,nav,.demo{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+header{padding:25px 0;border-bottom:1px solid #d7e4df}a{color:#116a58;text-underline-offset:5px}header a,nav a{text-decoration:none;font-weight:600}header strong{font-size:21px;letter-spacing:-.6px}svg{vertical-align:middle;margin-right:9px}
+main{display:grid;grid-template-columns:1fr 1.2fr;align-items:center;gap:5%;padding:clamp(42px,8vw,110px) 0}
+h1{font-size:clamp(34px,4.4vw,62px);line-height:1.08;letter-spacing:-.045em;margin:18px 0}p{color:#49625d;font-size:18px}small{color:#49625d}
+nav{justify-content:start;margin:27px 0 12px}nav a:first-child{background:#125444;color:white;border-radius:11px;padding:12px 20px}a:hover{text-decoration:underline}
+figure{margin:0;background:#f4f7fa;border-radius:23px;overflow:hidden;box-shadow:0 18px 54px #164b3917;border:1px solid #d7e4df}
+figure img{width:100%;height:auto;display:block}.demo{padding:15px 20px;background:white;font-size:14px}button{font:inherit;color:inherit;cursor:pointer;padding:5px 11px;background:#eff6f2;border:1px solid #cfdfd6;border-radius:8px}footer{border-top:1px solid #d7e4df;padding:25px 0 48px;font-size:14px}
+@media(max-width:860px){main{display:block}figure{margin-top:32px}p{font-size:16px}h1{max-width:600px}.demo{gap:6px;padding:12px;font-size:13px}header{padding:15px 0}}
+</style></head>
+<body>
+<header><strong><svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#123e36"/><path d="M5 17 H10 L14 8 L18 24 L22 15 H27" fill="none" stroke="#aff8cd" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>ThreadGlance</strong><button id="lang">中文</button></header>
+<main><section><small>Windows x64　/　Codex　/　MIT</small>
+<h1 data-zh="一眼看进度，单击回到对话。">Find a chat. See what’s still running.</h1>
+<p data-zh="左边搜最近聊天，右边看哪些任务还在跑。点一行就回到对应对话。两个浮窗都能单独置顶、拖动和收起。">Search recent Codex chats on the left. Track running tasks on the right. Click a row to return to that thread. Pin, move or collapse each panel independently.</p>
+<nav><a href="https://github.com/kmwei/threadglance/releases/latest" data-zh="下载 Windows 版">Get the Windows app</a><a href="https://github.com/kmwei/threadglance" data-zh="查看源码 ↗">GitHub ↗</a></nav>
+<small data-zh="中文界面 · 需要商店版 OpenAI Codex · 单文件，未签名">Chinese UI · Requires the Microsoft Store build of OpenAI Codex · Unsigned EXE</small></section>
+<figure><img id="preview" src="chats-light.png" width="742" height="358" alt="ThreadGlance demo with sample chats, running tasks and a task awaiting input">
+<figcaption class="demo"><span data-zh="界面预览 · 模拟数据">Preview · Sample data</span><button id="mode">Dark preview</button></figcaption></figure>
+</main>
+<footer><span data-zh="独立社区项目。数据在本机处理。">Independent community project. Local processing.</span><a href="https://kmwei.github.io/ai-handoff-lab/" data-zh="试试 AI Handoff Lab 的 10 个核对工具 ↗">Check AI outputs with AI Handoff Lab ↗</a></footer>
+<script>
+let zh=navigator.language.toLowerCase().startsWith('zh'),dark=false;
+const byId=id=>document.getElementById(id),words=[...document.querySelectorAll('[data-zh]')];
+for(const n of words)n.dataset.en=n.textContent;
+function paint(){document.documentElement.lang=zh?'zh-CN':'en';byId('lang').textContent=zh?'English':'中文';for(const n of words)n.textContent=zh?n.dataset.zh:n.dataset.en;byId('mode').textContent=zh?(dark?'看浅色版':'看深色版'):(dark?'Light preview':'Dark preview');byId('preview').src=dark?'chats-dark.png':'chats-light.png'}
+byId('mode').onclick=()=>{dark=!dark;paint()};byId('lang').onclick=()=>{zh=!zh;paint()};paint()
+</script></body></html>

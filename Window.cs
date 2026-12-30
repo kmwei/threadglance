@@ -15,7 +15,7 @@ using System.Windows.Shapes;
 using Screen = System.Windows.Forms.Screen;
 
 [assembly: System.Reflection.AssemblyTitle("ThreadGlance")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 
 namespace ThreadGlance
 {
@@ -39,7 +39,7 @@ namespace ThreadGlance
         Grid handle;
         Button pin, fold;
         string ink, muted, paper, hover, accent, soft, line;
-        const double PaddingSize = 12;
+        const double PaddingSize = 12, CompactWidth = 284, OriginalWidth = 366;
         const string PinIcon = "M7,3 H17 M9,3 L8,11 L5,14 V15 H19 V14 L16,11 L15,3 M12,15 V21";
         const string External = "M6 18 L18 6 M7 6 H18 V17";
         const string Collapse = "M6 15 L12 9 L18 15";
@@ -106,7 +106,7 @@ namespace ThreadGlance
             var btn = new Button { Template = buttonTemplate, Content = content, ToolTip = tip, Width = width, Height = 29,
                 Cursor = Cursors.Hand, Background = Brushes.Transparent, BorderBrush = ColorOf(accent), Tag = ColorOf(hover),
                 HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(0),
-                Margin = new Thickness(2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                Margin = new Thickness(prefs.Compact ? 1 : 2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(btn,tip);
             AutomationProperties.SetAutomationId(btn, code);
             btn.Click += delegate { action(); };
@@ -153,16 +153,29 @@ namespace ThreadGlance
             count.Margin = new Thickness(6, 1, 0, 0);
             count.FontSize = 12;
             count.VerticalAlignment = VerticalAlignment.Center;
-            handle.Children.Add(Inline(logo,brand,count));
+            if (prefs.Compact)
+            {
+                logo.Width = logo.Height = 20;
+                logo.Margin = new Thickness(0,0,5,0);
+                logo.CornerRadius = new CornerRadius(6);
+                var caption = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                count.Margin = new Thickness(0);
+                caption.Children.Add(brand);
+                caption.Children.Add(count);
+                handle.Children.Add(Inline(logo, caption));
+            }
+            else handle.Children.Add(Inline(logo,brand,count));
+            header.Margin = prefs.Compact ? new Thickness(8,0,4,0) : new Thickness(12,0,7,0);
+            viewer.Margin = prefs.Compact ? new Thickness(5,0,5,7) : new Thickness(7,0,7,7);
             handle.ClipToBounds = true;
             Place(header,handle,0);
-            pin = ActionButton("Pin","置顶",null,68,delegate{
+            pin = ActionButton("Pin","置顶",null,prefs.Compact ? 60 : 68,delegate{
                 Topmost = !Topmost;
                 prefs.Pinned = Topmost;
                 UpdateButtons();
                 Save();
             });
-            fold = ActionButton("Fold","收起",null,28,ToggleFold);
+            fold = ActionButton("Fold","收起",null,prefs.Compact ? 24 : 28,ToggleFold);
             var close = ActionButton("Close", isChat ? "隐藏最近聊天" : "退出浮窗", Symbol(ExitIcon,muted,16),24,
                 delegate { if (isChat) primary.ToggleChats(); else Close(); });
             if (isChat)
@@ -174,7 +187,7 @@ namespace ThreadGlance
             else
             {
                 var menu = ActionButton("Options","显示选项",Symbol(Dots,muted,17),24,Menu);
-                chatButton = ActionButton("Chats","打开最近聊天",Symbol(Bubble,muted,17),27,ToggleChats);
+                chatButton = ActionButton("Chats","打开最近聊天",Symbol(Bubble,muted,17),prefs.Compact ? 25 : 27,ToggleChats);
                 Place(header,Inline(chatButton, pin, fold, menu, close),1);
                 MarkChatButton();
             }
@@ -220,6 +233,15 @@ namespace ThreadGlance
             var active = new MenuItem { Header = "只显示运行中和待处理", IsCheckable = true, IsChecked = prefs.ActiveOnly };
             active.Click += delegate { prefs.ActiveOnly = active.IsChecked; Render(); Save(); };
             m.Items.Add(active);
+            var compact = new MenuItem { Header = "紧凑宽度", IsCheckable = true, IsChecked = prefs.Compact };
+            AutomationProperties.SetAutomationId(compact,"Compact");
+            compact.Click += delegate {
+                ResizePanel(compact.IsChecked);
+                companion.ResizePanel(compact.IsChecked);
+                PositionCompanion();
+                Save(); companion.Save();
+            };
+            m.Items.Add(compact);
             var dark = new MenuItem { Header = "深色外观", IsCheckable = true, IsChecked = prefs.Dark };
             dark.Click += delegate {
                 prefs.Dark = dark.IsChecked; DrawHeader(); Save();
@@ -280,7 +302,7 @@ namespace ThreadGlance
             body.ColumnDefinitions.Add(new ColumnDefinition());
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0,0,9,0) };
+                Margin = new Thickness(0,0,prefs.Compact ? 3 : 9,0) };
             var top = new Grid();
             top.ColumnDefinitions.Add(new ColumnDefinition());
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -307,7 +329,7 @@ namespace ThreadGlance
                 });
             btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             btn.Height = 61;
-            btn.Padding = new Thickness(11,6,10,6);
+            btn.Padding = prefs.Compact ? new Thickness(8,6,6,6) : new Thickness(11,6,10,6);
             btn.Margin = new Thickness(0,1,0,1);
             if (Active(entry) && !stale)
             {
@@ -394,6 +416,31 @@ namespace ThreadGlance
             transient.Stop(); transient.Start();
         }
 
+        void ResizePanel(bool compact)
+        {
+            double width = compact ? CompactWidth : OriginalWidth;
+            double delta = Width - width;
+            bool attached = isChat && prefs.Docked;
+            bool alignRight = false;
+            if (!attached && IsVisible)
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                var target = HwndSource.FromHwnd(hwnd);
+                if (target != null && target.CompositionTarget != null)
+                {
+                    var area = Screen.FromHandle(hwnd).WorkingArea;
+                    var center = new Point(area.Left + area.Width / 2.0, area.Top);
+                    alignRight = Left + Width / 2 > target.CompositionTarget.TransformFromDevice.Transform(center).X;
+                }
+            }
+            prefs.Compact = compact;
+            Width = width;
+            if (alignRight) Left += delta;
+            DrawHeader();
+            UpdateLayout();
+            if (!attached) Clamp();
+        }
+
         void ResetPosition()
         {
             var area = SystemParameters.WorkArea;
@@ -425,11 +472,12 @@ namespace ThreadGlance
             if (isChat)
             {
                 prefs.Dark = parent.prefs.Dark;
+                prefs.Compact = parent.prefs.Compact;
                 if (!demo && !System.IO.File.Exists(settingsPath)) prefs.Pinned = parent.prefs.Pinned;
             }
 
             Title = (isChat ? "ThreadGlance Chats" : "ThreadGlance") + (demo ? " Demo" : "");
-            Width = 366;
+            Width = prefs.Compact ? CompactWidth : OriginalWidth;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;
@@ -443,7 +491,15 @@ namespace ThreadGlance
             UseLayoutRounding = true;
             Topmost = prefs.Pinned;
             if (Double.IsNaN(prefs.Left) || Double.IsNaN(prefs.Top)) ResetPosition();
-            else { Left = prefs.Left; Top = prefs.Top; }
+            else
+            {
+                Left = prefs.Left; Top = prefs.Top;
+                // Earlier versions saved a left coordinate for a fixed 366 DIP panel.
+                // Keep its right inset when migrating a panel parked at the right edge.
+                if (!prefs.HasWidthPreference && prefs.Compact &&
+                    Math.Abs(SystemParameters.WorkArea.Right - (Left + OriginalWidth)) < 120)
+                    Left += OriginalWidth - Width;
+            }
             shell.BorderThickness = new Thickness(1);
             shell.CornerRadius = new CornerRadius(17);
             shell.Margin = new Thickness(PaddingSize);
@@ -454,7 +510,6 @@ namespace ThreadGlance
             header.ColumnDefinitions.Add(new ColumnDefinition());
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Height = 49;
-            header.Margin = new Thickness(12,0,7,0);
             host.Children.Add(header);
             if (isChat) InitSearch();
             viewer.Content = list;
@@ -474,7 +529,6 @@ namespace ThreadGlance
             viewer.MaxHeight = 252;
             viewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             viewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            viewer.Margin = new Thickness(7,0,7,7);
             host.Children.Add(viewer);
             warning.Margin = new Thickness(16,4,16,11);
             warning.FontSize = 12;

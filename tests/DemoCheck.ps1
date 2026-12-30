@@ -11,6 +11,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 if (-not ('GlanceDemo.Native' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -36,6 +37,8 @@ namespace GlanceDemo {
         [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int size);
         [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int index);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect rect);
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
         [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr h, ref MonitorInfo info);
 
@@ -46,20 +49,25 @@ namespace GlanceDemo {
             var text = new StringBuilder(100);
             return GetWindowText(h, text, text.Capacity) == title.Length && text.ToString() == title;
         }
-        public static IntPtr Find(Process child, string title) {
-            if (child.HasExited) return IntPtr.Zero;
+        public static IntPtr[] VisibleWindows(Process child) {
+            if (child.HasExited) return new IntPtr[0];
             child.Refresh();
-            IntPtr match = IntPtr.Zero;
+            var visible = new List<IntPtr>();
             foreach (ProcessThread thread in child.Threads) {
                 EnumThreadWindows(thread.Id, delegate(IntPtr h, IntPtr _) {
-                    if (!Owns(h, child.Id, title)) return true;
-                    match = h;
-                    return false;
+                    int actual;
+                    GetWindowThreadProcessId(h, out actual);
+                    if (actual == child.Id && IsWindowVisible(h)) visible.Add(h);
+                    return true;
                 }, IntPtr.Zero);
-                if (match != IntPtr.Zero) break;
             }
-            return match;
+            return visible.ToArray();
         }
+        public static IntPtr Find(Process child, string title) {
+            foreach (var h in VisibleWindows(child)) if (Owns(h, child.Id, title)) return h;
+            return IntPtr.Zero;
+        }
+        public static double Scale(IntPtr h) { return GetDpiForWindow(h) / 96.0; }
         public static bool Pinned(IntPtr h) { return (GetWindowLongW(h, -20) & 8) != 0; }
         public static Rect Bounds(IntPtr h) {
             Rect r;
@@ -143,6 +151,21 @@ function Invoke-GlanceButton([string] $Title, [string] $Id) {
     $pattern.Invoke()
 }
 
+function Find-GlanceWidthItem {
+    # WPF hosts the context menu in a separate, untitled popup HWND.
+    $criteria = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'Compact')
+    foreach ($h in [GlanceDemo.Native]::VisibleWindows($child)) {
+        $element = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+        if (!$element -or $element.Current.ProcessId -ne $child.Id) { continue }
+        $item = $element.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $criteria)
+        if ($item -and $item.Current.ProcessId -eq $child.Id -and !$item.Current.IsOffscreen -and
+            $item.Current.IsEnabled -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+            return $item
+        }
+    }
+}
+
 function Set-GlanceSearch([string] $Value) {
     $pattern = Get-GlancePattern $chatTitle 'ChatSearch' ([System.Windows.Automation.ValuePattern]::Pattern)
     $pattern.SetValue($Value)
@@ -180,11 +203,21 @@ function Test-GlanceLayout {
     if (-not [GlanceDemo.Native]::OnPrimary($p) -or -not [GlanceDemo.Native]::OnPrimary($c)) { return $false }
     $left = [GlanceDemo.Native]::Bounds($p)
     $right = [GlanceDemo.Native]::Bounds($c)
-    # Each 366-DIP window reserves a transparent 12-DIP shadow on both
+    # Each window reserves a transparent 12-DIP shadow on both
     # sides. Compare the visible cards, compensating for monitor scaling.
-    $padding = [Math]::Round(($left.Width + $right.Width) * 12.0 / 366)
+    $padding = [Math]::Round(([GlanceDemo.Native]::Scale($p) + [GlanceDemo.Native]::Scale($c)) * 12)
     return ($left.Right - $padding -lt $right.Left -or $right.Right - $padding -lt $left.Left) -and
         $left.Top -lt $right.Bottom -and $right.Top -lt $left.Bottom
+}
+
+function Test-GlanceWidths([int] $Width) {
+    foreach ($name in @($projectTitle, $chatTitle)) {
+        $h = Find-GlanceHandle $name
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        $bounds = [GlanceDemo.Native]::Bounds($h)
+        if ([Math]::Abs($bounds.Width - $Width * [GlanceDemo.Native]::Scale($h)) -gt 1) { return $false }
+    }
+    return $true
 }
 
 function Get-GlanceHeight([string] $Title) {
@@ -210,6 +243,8 @@ $runRoot = Join-Path $root '.runs'
 $temp = Join-Path $runRoot ('ui-' + [Guid]::NewGuid().ToString('N'))
 $copy = Join-Path $temp 'ThreadGlance.exe'
 $child = $null
+# Keep GetWindowRect in physical pixels for both 100% and scaled displays.
+$oldDpi = [GlanceDemo.Native]::SetThreadDpiAwarenessContext([IntPtr](-3))
 try {
     [IO.Directory]::CreateDirectory($temp) | Out-Null
     [IO.File]::Copy($binary, $copy, $false)
@@ -231,6 +266,22 @@ try {
     Wait-GlanceState 'At least six synthetic chats' { @(Get-GlanceRows $chatTitle 'Chat').Count -ge 6 }
     $total = @(Get-GlanceRows $chatTitle 'Chat').Count
     Wait-GlanceState 'Two separate windows fit the primary working area' { Test-GlanceLayout }
+    Wait-GlanceState 'Both windows start at 284 DIP' { Test-GlanceWidths 284 }
+    $projectHeight = Get-GlanceHeight $projectTitle
+    $chatHeight = Get-GlanceHeight $chatTitle
+    $rightEdge = [GlanceDemo.Native]::Bounds((Find-GlanceHandle $projectTitle)).Right
+    foreach ($width in @(366, 284)) {
+        Invoke-GlanceButton $projectTitle 'Options'
+        Wait-GlanceState "Width menu opens before resizing to $width DIP" { $null -ne (Find-GlanceWidthItem) }
+        $item = Find-GlanceWidthItem
+        if (!$item -or $child.HasExited -or $item.Current.ProcessId -ne $child.Id) { throw 'No safe width item.' }
+        $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-GlanceState "Both windows resize to $width DIP, keep heights and remain docked" {
+            (Test-GlanceWidths $width) -and (Test-GlanceLayout) -and
+                (Get-GlanceHeight $projectTitle) -eq $projectHeight -and (Get-GlanceHeight $chatTitle) -eq $chatHeight -and
+                [Math]::Abs([GlanceDemo.Native]::Bounds((Find-GlanceHandle $projectTitle)).Right - $rightEdge) -le 1
+        }
+    }
 
     foreach ($title in @($projectTitle, $chatTitle)) {
         $other = if ($title -eq $chatTitle) { $projectTitle } else { $chatTitle }
@@ -246,8 +297,6 @@ try {
         }
     }
 
-    $projectHeight = Get-GlanceHeight $projectTitle
-    $chatHeight = Get-GlanceHeight $chatTitle
     foreach ($title in @($projectTitle, $chatTitle)) {
         $other = if ($title -eq $chatTitle) { $projectTitle } else { $chatTitle }
         $openHeight = Get-GlanceHeight $title
@@ -315,6 +364,7 @@ try {
     if (-not $child.WaitForExit(4500) -or $child.ExitCode -ne 0) { throw 'Project close did not exit cleanly.' }
     Write-Output "PASS  Main close exits the demo. $($script:checks + 1) checks passed."
 } finally {
+    if ($oldDpi -ne [IntPtr]::Zero) { [void][GlanceDemo.Native]::SetThreadDpiAwarenessContext($oldDpi) }
     if ($null -ne $child) {
         if (-not $child.HasExited) {
             # The handle is for our own child, never a lookup by name or PID.

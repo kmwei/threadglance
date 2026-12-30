@@ -288,7 +288,7 @@ namespace ThreadGlance
         Button ChatItem(Choice item, int index)
         {
             var body = new Grid();
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(prefs.Compact ? 22 : 26) });
             body.ColumnDefinitions.Add(new ColumnDefinition());
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var icon = Symbol(Bubble, item.Selected ? accent : muted, 17);
@@ -315,7 +315,7 @@ namespace ThreadGlance
             var btn = ActionButton("Chat"+index,hint,body,Double.NaN,delegate { SelectChat(item); });
             btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             btn.Height = 48;
-            btn.Padding = new Thickness(10,2,10,2);
+            btn.Padding = prefs.Compact ? new Thickness(7,2,5,2) : new Thickness(10,2,10,2);
             btn.Margin = new Thickness(0,1,0,1);
             if (item.Selected) { btn.Background = ColorOf(soft); btn.Tag = ColorOf(soft); }
             var tip = Label(hint,ink,13,false);

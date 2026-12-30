@@ -50,12 +50,18 @@ namespace ThreadGlance
             var p = new Prefs { Pinned = false, Dark = true, ActiveOnly = true, Folded = true,
                                 Left = -83.75, Top = 12.25 };
             Check(p.Save(file), "Create settings");
-            Check(File.ReadAllLines(file).Length == 6 && File.ReadAllText(file).Contains("Left=-83.75"),
+            Check(File.ReadAllLines(file).Length == 7 && File.ReadAllText(file).Contains("Left=-83.75"),
                 "Invariant numeric format and exact field count");
             var loaded = Prefs.Load(file);
             Check(!loaded.Pinned && loaded.Folded && loaded.Dark && loaded.ActiveOnly
                 && loaded.Left == p.Left && loaded.Top == p.Top, "Restore preferences");
             Check(loaded.Docked && !loaded.Hidden, "Existing settings open a docked companion");
+            Check(loaded.HasWidthPreference && loaded.Compact, "Default compact width");
+            File.WriteAllText(file, "Pinned=True\nTop=10\nLeft=2184\n");
+            var legacy = Prefs.Load(file);
+            Check(legacy.Compact && !legacy.HasWidthPreference && legacy.Left == 2184, "Legacy position migration");
+            p.Compact = false;
+            Check(p.Save(file) && !Prefs.Load(file).Compact, "Remember wide layout");
             p.Hidden = true; p.Docked = false;
             Check(p.Save(file) && Prefs.Load(file).Hidden && !Prefs.Load(file).Docked, "Companion placement");
             Check(new Prefs().Save(file) && Defaults(Prefs.Load(file)), "Replace existing settings");

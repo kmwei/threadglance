@@ -2,7 +2,7 @@
 
 两个窄窗可以同时留在屏幕上。**左侧按最近使用顺序找聊天，右侧优先看还在跑的项目。** 单击整行就能切换对话。两边可以分别置顶、折叠和滚动。
 
-[下载 Windows x64 单文件版](https://github.com/kmwei/threadglance/releases/download/v1.1.0/ThreadGlance.exe) · [发行页与校验值](https://github.com/kmwei/threadglance/releases/tag/v1.1.0) · [MIT](LICENSE)
+[下载 Windows x64 单文件版](https://github.com/kmwei/threadglance/releases/download/v1.1.1/ThreadGlance.exe) · [发行页与校验值](https://github.com/kmwei/threadglance/releases/tag/v1.1.1) · [MIT](LICENSE)
 
 Two floating panels for Codex on Windows. Search the desktop sidebar’s recent chats and follow active local projects side by side. Click a row to switch conversations. Each panel can be pinned or collapsed independently. The UI is in Chinese.
 
@@ -30,11 +30,12 @@ Two floating panels for Codex on Windows. Search the desktop sidebar’s recent 
 | 点任一窗口的尖括号或双击左侧标识 | 只收起或展开该窗口 |
 | 拖动项目窗左上角 | 默认两个窗口一起移动，空间不足时自动换边 |
 | 拖动聊天窗左上角 | 将它分离摆放。点项目窗「…」里的「聊天窗跟随项目窗」可重新并排 |
+| 点项目窗「…」里的「紧凑宽度」 | 两个窗口同时切换宽度。默认紧凑，每窗可见宽度 260，取消勾选恢复到 342。使用 Windows 逻辑像素，字号和可见行数不变 |
 | 点项目窗的「…」 | 切换深色外观、仅显示活跃项目，或移回主屏右上角。任务筛选不影响聊天列表 |
 | 点聊天窗 × | 只隐藏聊天窗 |
 | 点项目窗 × | 退出程序，不会停止 Codex 任务 |
 
-再次启动程序会唤起已有窗口。偏好（位置、置顶、折叠、主题、筛选、显隐和跟随状态）保存在 `%LOCALAPPDATA%\ThreadGlance\appearance.txt` 和 `chats.txt`。关闭程序后删除这两个文件可以重置。不安装自启项，删除 EXE 即可卸载。
+再次启动程序会唤起已有窗口。偏好（位置、宽度、置顶、折叠、主题、筛选、显隐和跟随状态）保存在 `%LOCALAPPDATA%\ThreadGlance\appearance.txt` 和 `chats.txt`。关闭程序后删除这两个文件可以重置。不安装自启项，删除 EXE 即可卸载。
 
 ## 最近聊天
 

@@ -2,7 +2,7 @@
 
 两个窄窗可以同时留在屏幕上。**左侧按最近使用顺序找聊天，右侧优先看还在跑的项目。** 单击整行就能切换对话。两边可以分别置顶、折叠和滚动。
 
-[下载 Windows x64 单文件版](https://github.com/kmwei/threadglance/releases/download/v1.1.1/ThreadGlance.exe) · [发行页与校验值](https://github.com/kmwei/threadglance/releases/tag/v1.1.1) · [MIT](LICENSE)
+[中英双语预览 · Preview](https://kmwei.github.io/threadglance/) · [下载 Windows x64 单文件版](https://github.com/kmwei/threadglance/releases/download/v1.1.1/ThreadGlance.exe) · [发行页与校验值](https://github.com/kmwei/threadglance/releases/tag/v1.1.1) · [MIT](LICENSE)
 
 Two floating panels for Codex on Windows. Search the desktop sidebar’s recent chats and follow active local projects side by side. Click a row to switch conversations. Each panel can be pinned or collapsed independently. The UI is in Chinese.
 
@@ -75,5 +75,9 @@ Two floating panels for Codex on Windows. Search the desktop sidebar’s recent 
 - `Window.cs` 与 `ChatWindow.cs` 提供 WPF 双窗、搜索和单实例唤起
 - `Platform.cs` 负责本地深链和窗口偏好
 - `Brand.cs` 在构建时生成多尺寸图标
+
+## 相关工具
+
+切换对话后想核对 AI 的结果？试试同一作者的 [AI Handoff Lab](https://kmwei.github.io/ai-handoff-lab/)，在浏览器中检查表格、引文、字幕和日程。
 
 [ThreadBeacon](https://github.com/ExDevilLee/codex-threadbeacon-windows) 提供主任务、子代理和用量监测。[Ttokttok Pet](https://github.com/hyukjunlim/ttokttok-pet) 支持通过桌宠气泡打开会话。ThreadGlance 聚焦中文双窗、直接跳转和独立置顶。
